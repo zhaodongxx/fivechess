@@ -51,6 +51,8 @@ public final class Regression {
         }
         check(Judge.full(draw) && AI.alpha_beta(draw, WHITE_CHESS) == null, "full board");
         engine();
+        GameTest.run();
+        InterfaceTest.run();
         System.out.println("PASS " + checks + " checks");
     }
 

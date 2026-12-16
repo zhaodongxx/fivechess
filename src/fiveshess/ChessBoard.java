@@ -1,341 +1,438 @@
 package fiveshess;
 
-import javax.imageio.ImageIO;
 import javax.swing.*;
+import javax.swing.filechooser.FileNameExtensionFilter;
 import java.awt.*;
-import java.awt.event.MouseAdapter;
-import java.awt.event.MouseEvent;
-import java.awt.event.MouseListener;
-import java.awt.image.BufferedImage;
+import java.awt.event.*;
 import java.io.File;
 import java.io.IOException;
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
+import java.util.concurrent.ExecutionException;
+import java.util.Locale;
+import static fiveshess.ChessmanEnum.*;
+import static fiveshess.Theme.*;
+import static fiveshess.Theme.Button;
 
-import static javax.swing.SwingConstants.CENTER;
+/** 游戏入口。棋局和界面始终在 Swing 事件线程更新，后台线程只读棋盘快照。 */
+public final class ChessBoard extends JPanel {
+    public static final int GRIDS_NUM = Judge.SIZE;
+    private Game game = new Game(BLACK_CHESS, Difficulty.NORMAL);
+    private final BoardView board = new BoardView(this::play);
+    private final Status status = new Status();
+    private SwingWorker<AI.Result, Void> worker;
+    private AI.Result stats;
+    private Point hint;
+    private boolean numbers = true, updatingSlider;
+    private String error;
+    private final Timer replay = new Timer(800, e -> seek(game.step() + 1));
 
-public class ChessBoard extends JPanel {
+    private final Button black = new Button("执黑 · 先手", Style.TAB, () -> switchColor(BLACK_CHESS));
+    private final Button white = new Button("执白 · 后手", Style.TAB, () -> switchColor(WHITE_CHESS));
+    private final Button[] levels = new Button[Difficulty.values().length];
+    private final Button undo = new Button("悔棋", Style.SECONDARY, this::undo);
+    private final Button suggest = new Button("提示", Style.SECONDARY, this::suggest);
+    private final Button number = new Button("手数", Style.SECONDARY, this::toggleNumbers);
+    private final Button previous = new Button("上一步", Style.PLAIN, () -> manualSeek(game.step() - 1));
+    private final Button next = new Button("下一步", Style.PLAIN, () -> manualSeek(game.step() + 1));
+    private final Button auto = new Button("播放", Style.SECONDARY, this::toggleReplay);
+    private final Button live = new Button("最新", Style.PLAIN, () -> manualSeek(game.total()));
+    private final JSlider slider = new JSlider(0, 0, 0);
+    private final JLabel progress = label("0 / 0", 13, false, MUTED);
 
-    private int space = 60;
-    public static final int GRIDS_NUM = 15;
-    public int rad;
-    String message = " ";
-    static boolean gameOver = false;
-
-    public int[][] chesses = new int[GRIDS_NUM][GRIDS_NUM];
-    public LinkedHashMap<String, String> playOrder = new LinkedHashMap<>();
-    public ChessmanEnum chessman = ChessmanEnum.BLACK_CHESS;
-    Font font = new Font("雅黑", Font.BOLD, 25);
-    JLabel jLabel;
-
-    public static void main(String arg[]) {
-        new ChessBoard();
+    public static void main(String[] args) {
+        SwingUtilities.invokeLater(() -> {
+            JFrame frame = new JFrame("松间五子棋");
+            frame.setDefaultCloseOperation(WindowConstants.EXIT_ON_CLOSE);
+            frame.setContentPane(new ChessBoard());
+            Rectangle screen = GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
+            int height = Math.min(830, screen.height - 16);
+            frame.setMinimumSize(new Dimension(848, 650));
+            frame.setSize(Math.min(screen.width, height + 269), height);
+            frame.setLocationRelativeTo(null);
+            frame.setVisible(true);
+        });
     }
 
-    /**
-     * 棋盘构造方法
-     */
     public ChessBoard() {
-        initFont();
-        initJFrame();
+        super(new BorderLayout());
+        setBackground(PAPER);
+        Banner banner = new Banner();
+        banner.add(header("保存棋谱", () -> files(true)));
+        banner.add(header("载入棋谱", () -> files(false)));
+        banner.add(header("帮助", this::help));
+        add(banner, BorderLayout.NORTH);
+
+        JPanel body = panel(new BorderLayout(14, 0));
+        body.setBorder(BorderFactory.createEmptyBorder(12, 16, 14, 22));
+        body.add(board, BorderLayout.CENTER);
+        JPanel sidebar = panel(new GridBagLayout());
+        sidebar.setPreferredSize(new Dimension(320, 0));
+        addCard(sidebar, status, 0, 0.34);
+        addCard(sidebar, controls(), 1, 0.42);
+        addCard(sidebar, timeline(), 2, 0.24);
+        body.add(sidebar, BorderLayout.EAST);
+        add(body, BorderLayout.CENTER);
+        bind("control Z", this::undo);
+        bind("control N", () -> restart(game.human));
+        bind("control S", () -> files(true));
+        bind("control O", () -> files(false));
+        bind("H", this::suggest);
+        bind("LEFT", () -> manualSeek(game.step() - 1));
+        bind("RIGHT", () -> manualSeek(game.step() + 1));
+        bind("END", () -> manualSeek(game.total()));
+        refresh();
     }
 
+    private static JPanel panel(LayoutManager layout) {
+        JPanel p = new JPanel(layout);
+        p.setOpaque(false);
+        return p;
+    }
 
-    private MouseListener playChessHandler = new MouseAdapter() {
-        @Override
-        public void mousePressed(MouseEvent e) {
-            int x = e.getX();
-            int y = e.getY();
-            // 游戏继续
-            boolean pressedWithinTheScope = x <= GRIDS_NUM * space && x >= 0 && y <= GRIDS_NUM * space && y >= 0;
+    private Button header(String text, Runnable action) {
+        Button b = new Button(text, Style.HEADER, action);
+        b.setPreferredSize(new Dimension(text.length() == 2 ? 60 : 90, 34));
+        return b;
+    }
 
-            if (!gameOver) {
-                if (pressedWithinTheScope) {
-                    if (chesses[round(x)][round(y)] == 0) {
-                        chessman = ChessmanEnum.BLACK_CHESS;
-                        putChess(new Point(round(x), round(y)));
-                        repaint();
-                        judge(new Point(round(x), round(y)));
-                        // AI
-                        if (!gameOver) {
-                            chessman = chessman.next();
-                            Point point = AI.bingo(chesses, chessman, playOrder.size());
-                            putChess(point);
-                            repaint();
-                            judge(point);
-                        }
-                    }
+    private void bind(String key, Runnable action) {
+        getInputMap(WHEN_IN_FOCUSED_WINDOW).put(KeyStroke.getKeyStroke(key), key);
+        getActionMap().put(key, new AbstractAction() {
+            @Override public void actionPerformed(ActionEvent e) { action.run(); }
+        });
+    }
+
+    private void addCard(JPanel panel, JComponent card, int row, double weight) {
+        GridBagConstraints c = new GridBagConstraints();
+        c.gridx = 0;
+        c.gridy = row;
+        c.weightx = 1;
+        c.weighty = weight;
+        c.fill = GridBagConstraints.BOTH;
+        c.insets = new Insets(row == 0 ? 4 : 10, 0, 0, 0);
+        card.setMinimumSize(new Dimension(0, 0));
+        card.setPreferredSize(new Dimension(0, 0));
+        panel.add(card, c);
+    }
+
+    private JPanel row(Component... children) {
+        JPanel p = panel(new GridLayout(1, children.length, 6, 0));
+        for (Component child : children) p.add(child);
+        return p;
+    }
+
+    private JPanel controls() {
+        Card card = new Card(new GridLayout(5, 1, 0, 7));
+        card.setBorder(BorderFactory.createEmptyBorder(12, 17, 16, 17));
+        card.add(row(black, white));
+        JPanel title = panel(new BorderLayout());
+        title.add(label("电脑难度", 14, true, INK), BorderLayout.WEST);
+        title.add(label("可随时切换", 12, false, MUTED), BorderLayout.EAST);
+        card.add(title);
+        for (Difficulty level : Difficulty.values()) {
+            levels[level.ordinal()] = new Button(level.toString(), Style.TAB, () -> changeLevel(level));
+        }
+        card.add(row(levels));
+        card.add(row(undo, suggest, number));
+        card.add(new Button("开始新局", Style.PRIMARY, () -> restart(game.human)));
+        black.setToolTipText("切换执子会开始新局");
+        white.setToolTipText(black.getToolTipText());
+        undo.setToolTipText("撤回至上一次由你落子的位置  Ctrl+Z");
+        number.setToolTipText("显示或隐藏棋子序号");
+        suggest.setToolTipText("为当前局面推荐一手  H");
+        return card;
+    }
+
+    private JPanel timeline() {
+        Card card = new Card(new GridLayout(3, 1, 0, 2));
+        card.setBorder(BorderFactory.createEmptyBorder(8, 17, 13, 17));
+        JPanel title = panel(new BorderLayout());
+        title.add(label("棋局回放", 15, true, INK), BorderLayout.WEST);
+        title.add(progress, BorderLayout.EAST);
+        card.add(title);
+        slider.setOpaque(false);
+        slider.setFocusable(false);
+        slider.setForeground(JADE);
+        slider.setUI(new TimelineUI(slider));
+        slider.addChangeListener(e -> {
+            if (!updatingSlider) manualSeek(slider.getValue());
+        });
+        card.add(slider);
+        card.add(row(previous, auto, next, live));
+        return card;
+    }
+
+    private void play(Point p) {
+        if (!game.humanTurn() || !game.legal(p)) return;
+        cancel();
+        game.play(p);
+        resume();
+    }
+
+    private void switchColor(ChessmanEnum color) {
+        if (game.human != color) restart(color);
+    }
+
+    private void restart(ChessmanEnum human) {
+        if (!confirmReplace()) return;
+        replace(new Game(human, game.difficulty));
+    }
+
+    private boolean confirmReplace() {
+        replay.stop();
+        refresh();
+        return game.total() == 0 || game.finished() || JOptionPane.showConfirmDialog(this,
+                "当前棋局会被替换，是否继续？", "确认换局",
+                JOptionPane.YES_NO_OPTION) == JOptionPane.YES_OPTION;
+    }
+
+    void replace(Game newGame) {
+        cancel();
+        replay.stop();
+        game = newGame;
+        stats = null;
+        resume();
+    }
+
+    private void changeLevel(Difficulty level) {
+        if (game.difficulty == level) return;
+        cancel();
+        game.difficulty = level;
+        resume();
+    }
+
+    private void undo() {
+        if (!game.canUndo()) return;
+        cancel();
+        game.undo();
+        stats = null;
+        resume();
+    }
+
+    private void toggleNumbers() {
+        numbers = !numbers;
+        refresh();
+    }
+
+    private void suggest() {
+        if (worker == null && game.humanTurn()) search(true);
+    }
+
+    private void cancel() {
+        if (worker != null) worker.cancel(true);
+        worker = null;
+        if (hint != null) stats = null;
+        hint = null;
+        error = null;
+    }
+
+    private void resume() {
+        if (!game.reviewing() && !game.finished() && game.turn() != game.human) search(false);
+        else refresh();
+    }
+
+    private void search(boolean forHint) {
+        stats = null;
+        hint = null;
+        error = null;
+        int[][] copy = game.snapshot();
+        ChessmanEnum side = game.turn();
+        Difficulty level = game.difficulty;
+        worker = new SwingWorker<AI.Result, Void>() {
+            @Override protected AI.Result doInBackground() {
+                return AI.think(copy, side, level);
+            }
+
+            @Override protected void done() {
+                // 悔棋、换局、换档、回放之后，旧任务即使迟到也不能再落子。
+                if (this != worker || isCancelled()) return;
+                worker = null;
+                try {
+                    AI.Result result = get();
+                    if (!game.legal(result.move)) throw new IllegalStateException("无效落子");
+                    stats = result;
+                    if (forHint) hint = result.move;
+                    else game.play(result.move);
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    error = "搜索已中断";
+                } catch (ExecutionException | IllegalStateException ex) {
+                    error = "搜索失败，请切换难度或悔棋";
+                    ex.printStackTrace();
                 }
+                refresh();
             }
-        }
-    };
-
-    public int round(float a) {
-        if (a < space) {
-            a = space;
-        }
-        float f = a / space;
-        return Math.round(f) - 1;
+        };
+        worker.execute();
+        refresh();
     }
 
-    private JFrame initJFrame() {
-        //初始化一个界面,并设置标题大小等属性
-        JFrame jf = new JFrame();
-        jf.setTitle("五子棋");
-        jf.setSize(1160, 1040);
-        jf.setLocationRelativeTo(null);
-        jf.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
-        jf.setLayout(new BorderLayout());//设置顶级容器JFrame为框架布局
-        jf.setResizable(false);
-        jf.setJMenuBar(buildMenuBar());
-
-        //实现左边的界面，添加到框架布局的中间部分
-        this.setPreferredSize(new Dimension(960, 0));//设置下棋界面的大小
-        this.setBackground(Color.LIGHT_GRAY);//设置下棋界面的颜色
-        //这里的话直接把左边的画板添加上去，指明是在框架布局的中间版块
-        //若放在其他版块会有一些小问题
-        jf.add(this, BorderLayout.CENTER);//添加到框架布局的中间部分
-
-        //实现右边的JPanel容器界面
-        JPanel jp = new JPanel(new FlowLayout(CENTER, 5, 50));//设置JPanel为流式布局
-        jp.setPreferredSize(new Dimension(200, 0));//设置JPanel的大小
-        jp.setBackground(Color.white);//设置右边的界面颜色为白色
-        jf.add(jp, BorderLayout.EAST);//添加到框架布局的东边部分
-
-        //设置开始游戏按钮
-        JButton startButton = new JButton("开始游戏");
-        startButton.setFont(font);
-        startButton.setPreferredSize(new Dimension(180, 40));
-        startButton.addActionListener(e -> init());
-        jp.add(startButton);
-
-        //设置悔棋按钮
-        JButton backButton = new JButton("悔棋");
-        backButton.setFont(font);
-        backButton.setPreferredSize(new Dimension(180, 40));
-        backButton.addActionListener(e -> regretChess());
-        jp.add(backButton);
-
-        jLabel = new JLabel();
-        jp.add(jLabel);
-
-        jf.setVisible(true);
-        this.rad = (space / 2) - 5;
-        setBackground(new Color(200, 100, 50));
-
-        return jf;
+    private void manualSeek(int step) {
+        replay.stop();
+        seek(step);
     }
 
-    public void init() {
-        clearGrids();
-        playOrder.clear();
-        chessman = ChessmanEnum.BLACK_CHESS;
-        gameOver = false;
-        repaint();
-        jLabel.setText("");
-    }
-
-    /**
-     * 悔棋
-     */
-    public void regretChess() {
-        if (gameOver) {
-            JOptionPane.showMessageDialog(null, "游戏已结束");
+    private void seek(int step) {
+        if (step < 0 || step > game.total()) {
+            refresh();
             return;
         }
-        if (playOrder.size() <= 2) {
-            JOptionPane.showMessageDialog(null, "首回合不能悔棋");
-            return;
+        cancel();
+        game.seek(step);
+        stats = null;
+        if (!game.reviewing()) replay.stop();
+        resume();
+    }
+
+    private void toggleReplay() {
+        if (game.total() == 0) return;
+        if (replay.isRunning()) replay.stop();
+        else {
+            if (!game.reviewing()) seek(0);
+            replay.start();
         }
-        backStep();
-        backStep();
+        refresh();
     }
 
-    public void backStep() {
-        String key = Utils.getTail(playOrder).getKey();
-        playOrder.remove(key);
-        String[] split = key.split("-");
-        // 移除对应的棋子
-        chesses[Integer.valueOf(split[0])][Integer.valueOf(split[1])] = 0;
-        repaint();
+    private void refresh() {
+        board.update(game, hint, numbers, game.humanTurn());
+        black.select(game.human == BLACK_CHESS);
+        white.select(game.human == WHITE_CHESS);
+        for (Difficulty d : Difficulty.values()) levels[d.ordinal()].select(game.difficulty == d);
+        number.select(numbers);
+        undo.setEnabled(game.canUndo());
+        suggest.setEnabled(game.humanTurn() && worker == null);
+        previous.setEnabled(game.step() > 0);
+        next.setEnabled(game.reviewing());
+        live.setEnabled(game.reviewing());
+        auto.setEnabled(game.total() > 0);
+        auto.setText(replay.isRunning() ? "暂停" : "播放");
+        progress.setText(game.step() + " / " + game.total() + " 手");
+        updatingSlider = true;
+        slider.setMaximum(game.total());
+        slider.setValue(game.step());
+        slider.setEnabled(game.total() > 0);
+        updatingSlider = false;
+        status.repaint();
     }
 
-    /**
-     * 设置全局的字体
-     */
-    public void initFont() {
-        UIManager.put("Button.font", font);
-        UIManager.put("ToggleButton.font", font);
-        UIManager.put("RadioButton.font", font);
-        UIManager.put("CheckBox.font", font);
-        UIManager.put("ColorChooser.font", font);
-        UIManager.put("ToggleButton.font", font);
-        UIManager.put("ComboBox.font", font);
-        UIManager.put("ComboBoxItem.font", font);
-        UIManager.put("InternalFrame.titleFont", font);
-        UIManager.put("Label.font", font);
-        UIManager.put("List.font", font);
-        UIManager.put("MenuBar.font", font);
-        UIManager.put("Menu.font", font);
-        UIManager.put("MenuItem.font", font);
-        UIManager.put("RadioButtonMenuItem.font", font);
-        UIManager.put("CheckBoxMenuItem.font", font);
-        UIManager.put("PopupMenu.font", font);
-        UIManager.put("OptionPane.font", font);
-        UIManager.put("Panel.font", font);
-        UIManager.put("ProgressBar.font", font);
-        UIManager.put("ScrollPane.font", font);
-        UIManager.put("Viewport", font);
-        UIManager.put("TabbedPane.font", font);
-        UIManager.put("TableHeader.font", font);
-        UIManager.put("TextField.font", font);
-        UIManager.put("PasswordFiled.font", font);
-        UIManager.put("TextArea.font", font);
-        UIManager.put("TextPane.font", font);
-        UIManager.put("EditorPane.font", font);
-        UIManager.put("TitledBorder.font", font);
-        UIManager.put("ToolBar.font", font);
-        UIManager.put("ToolTip.font", font);
-        UIManager.put("Tree.font", font);
-    }
-
-    public JMenuBar buildMenuBar() {
-        UIManager.put("Label.font", font);
-        JMenuBar chessJMenuBar = new JMenuBar();
-        chessJMenuBar.setFont(font);
-        JMenu optMenu = new JMenu("选项");
-        optMenu.setFont(font);
-        JMenu helpMenu = new JMenu("帮助");
-        JMenuItem startMenuItem = new JMenuItem("开始");
-        JMenuItem exitMenuItem = new JMenuItem("退出");
-        JMenuItem aboutMenuItem = new JMenuItem("关于");
-
-        // 按钮-开始
-        startMenuItem.addActionListener(e -> init());
-        // 按钮-退出
-        exitMenuItem.addActionListener(e -> System.exit(0));
-        // 按钮-关于
-        aboutMenuItem.addActionListener(e -> JOptionPane.showMessageDialog(null, "zhaodongxx@outlook.com"));
-        addMouseListener(playChessHandler);
-
-        chessJMenuBar.add(optMenu);
-        chessJMenuBar.add(helpMenu);
-        optMenu.add(startMenuItem);
-        optMenu.add(exitMenuItem);
-        helpMenu.add(aboutMenuItem);
-        return chessJMenuBar;
-    }
-
-    /**
-     * 画棋盘
-     *
-     * @param g
-     */
-    public void drawGrids(Graphics g) {
-        g.setColor(Color.black);
-
-        //画线
-        for (int x = 1; x <= 15; x++) {
-            g.drawLine(space, space * x, space * GRIDS_NUM, space * x);
-            g.drawLine(space * x, space, space * x, space * GRIDS_NUM);
-        }
-
-        int pointRad = 6;
-        //画点
-        g.setColor(Color.BLACK);
-        g.fillOval(4 * space - pointRad, 4 * space - pointRad, pointRad * 2, pointRad * 2);
-        g.fillOval(12 * space - pointRad, 4 * space - pointRad, pointRad * 2, pointRad * 2);
-        g.fillOval(8 * space - pointRad, 8 * space - pointRad, pointRad * 2, pointRad * 2);
-        g.fillOval(4 * space - pointRad, 12 * space - pointRad, pointRad * 2, pointRad * 2);
-        g.fillOval(12 * space - pointRad, 12 * space - pointRad, pointRad * 2, pointRad * 2);
-    }
-
-    /**
-     * @param g
-     * @param x
-     * @param y
-     * @param color
-     */
-    public void drawChess(Graphics g, int x, int y, int color) {
-        ChessmanEnum chessmanEnum = ChessmanEnum.getByCode(color);
-        // 画棋子
-        g.setColor(chessmanEnum.getColor());
-        g.fillOval(x * space - rad, y * space - rad, 2 * rad, 2 * rad);
-
-        // 画落子次序
-        String order = playOrder.get((x - 1) + "-" + (y - 1));
-        if (order == null || order.equals("")) {
-            return;
-        }
-
-        g.setColor(chessmanEnum.next().getColor());
-        int length = order.length();
-        if (length == 1) {
-            g.setFont(new Font("雅黑", Font.PLAIN, 30));
-            g.drawString(order, x * space - 8, y * space + 12);
-        } else if (length == 2) {
-            g.setFont(new Font("雅黑", Font.PLAIN, 30));
-            g.drawString(order, x * space - 17, y * space + 12);
-        } else if (length == 3) {
-            g.setFont(new Font("雅黑", Font.PLAIN, 20));
-            g.drawString(order, x * space - 17, y * space + 8);
-        }
-    }
-
-
-    private void clearGrids() {
-        for (int i = 0; i < GRIDS_NUM; i++) {
-            for (int j = 0; j < GRIDS_NUM; j++) {
-                chesses[i][j] = 0;
-            }
-        }
-    }
-
-    @Override
-    public void paintComponent(Graphics g) {
+    private void files(boolean save) {
+        replay.stop();
+        refresh();
+        JFileChooser dialog = new JFileChooser();
+        dialog.setFileFilter(new FileNameExtensionFilter("五子棋棋谱 (*.gomoku)", "gomoku"));
+        if (save) dialog.setSelectedFile(new File("松间棋局.gomoku"));
+        int choice = save ? dialog.showSaveDialog(this) : dialog.showOpenDialog(this);
+        if (choice != JFileChooser.APPROVE_OPTION) return;
+        File file = dialog.getSelectedFile();
         try {
-            String basePath = System.getProperty("user.dir");
-            BufferedImage bi = ImageIO.read(new File(basePath + "\\background.jpg"));
-            g.drawImage(bi, 0, 0, this);
-        } catch (IOException e) {
-            e.printStackTrace();
-        }
-        g.setFont(new Font("mobang v1.0.1", Font.BOLD, 25));
-//        g.drawString("-" + message, 210, 26);
-        drawGrids(g);
-        for (int i = 1; i <= GRIDS_NUM; i++) {
-            for (int j = 1; j <= GRIDS_NUM; j++) {
-                int chess = chesses[i - 1][j - 1];
-                if (chess != 0) {
-                    drawChess(g, i, j, chess);
+            if (save) {
+                if (!file.getName().toLowerCase(Locale.ROOT).endsWith(".gomoku")) {
+                    file = new File(file.getPath() + ".gomoku");
                 }
+                if (file.exists() && JOptionPane.showConfirmDialog(this, "覆盖已有棋谱？",
+                        "保存棋谱", JOptionPane.YES_NO_OPTION) != JOptionPane.YES_OPTION) return;
+                GameRecord.save(game, file.toPath());
+            } else {
+                Game loaded = GameRecord.load(file.toPath());
+                if (confirmReplace()) replace(loaded);
             }
+        } catch (IOException ex) {
+            JOptionPane.showMessageDialog(this, ex.getMessage(), "棋谱读写失败", JOptionPane.ERROR_MESSAGE);
         }
     }
 
-    public void putChess(Point point) {
-        int x = point.getX();
-        int y = point.getY();
-        chesses[x][y] = chessman.getCode();
-        playOrder.put(x + "-" + y, String.valueOf(playOrder.size() + 1));
+    private void help() {
+        JOptionPane.showMessageDialog(this,
+                "黑先白后，横、竖或斜线连成五子及以上即胜，无禁手。\n"
+                + "橙圈标记最新落子。提示只推荐位置，不自动落子。\n"
+                + "切换执子会重新开局。切换难度保留棋局。\n"
+                + "拖动进度条可回看棋局，点「最新」回到实战。保存包含完整棋谱。\n\n"
+                + "Ctrl+N 新局      Ctrl+Z 悔棋      H 提示\n"
+                + "Ctrl+S 保存      Ctrl+O 载入      左右键逐手回放      End 最新",
+                "玩法与快捷键", JOptionPane.PLAIN_MESSAGE);
     }
 
-    /**
-     * 判断胜负
-     */
-    private void judge(Point point) {
-        boolean win = Judge.win(chesses, chessman.getCode(), point);
-        if (win) {
-            gameOver = true;
-            StringBuilder sb = new StringBuilder();
-            sb.append("GAME OVER~");
-            sb.append(chessman.getName() + " 获得胜利");
+    private String message() {
+        if (error != null) return error;
+        if (game.reviewing()) return "回放中";
+        if (game.finished()) {
+            if (game.line() == null) return "和棋";
+            return game.turn().next() == game.human ? "你赢了" : "电脑获胜";
+        }
+        if (worker != null) return game.humanTurn() ? "正在分析" : "电脑思考中";
+        return hint == null ? "轮到你落子" : "推荐 " + hint;
+    }
 
-            JOptionPane.showMessageDialog(null, sb.toString());
-            jLabel.setText(chessman.getName() + "获胜");
-        } else if (Judge.full(chesses)) {
-            gameOver = true;
-            jLabel.setText("和棋");
+    private final class Status extends Card {
+        Status() { super(null); }
+
+        @Override protected void paintComponent(Graphics g) {
+            super.paintComponent(g);
+            Graphics2D a = smooth(g);
+            int w = getWidth(), h = getHeight() - 2;
+            a.setColor(error == null ? INK : RED);
+            a.setFont(font(error == null ? 21 : 15, true));
+            a.drawString(message(), 19, (int) (h * .18));
+            a.setColor(PALE);
+            a.fillRoundRect(w - 104, (int) (h * .12) - 13, 86, 26, 20, 20);
+            a.setColor(JADE);
+            a.setFont(font(12, true));
+            center(a, game.last() == null ? "黑棋先行" : "上手  " + game.last(), w - 61, h * .12);
+            int y = (int) (h * .35);
+            for (int i = 0; i < 2; i++) {
+                int x = 32 + i * 158;
+                ChessmanEnum color = i == 0 ? game.human : game.human.next();
+                BoardView.stone(a, x, y, 12, color == BLACK_CHESS);
+                a.setFont(font(14, true));
+                a.setColor(INK);
+                a.drawString(i == 0 ? "玩家" : "电脑", x + 21, y + 5);
+                a.setColor(MUTED);
+                a.setFont(font(13, false));
+                a.drawString(color.getName(), x + 57, y + 5);
+            }
+            a.setFont(new Font("SansSerif", Font.BOLD, 11));
+            center(a, "VS", w / 2, y);
+            a.setColor(LINE);
+            a.drawLine(18, h / 2, w - 18, h / 2);
+            a.setColor(MUTED);
+            a.setFont(font(13, false));
+            a.drawString(hint != null || (worker != null && game.humanTurn()) ? "提示分析" : "电脑分析", 19, (int) (h * .64));
+            String detail = stats != null ? stats.reason : worker != null ? "搜索中" : "等待搜索";
+            a.setColor(JADE);
+            a.drawString(detail, w - 19 - a.getFontMetrics().stringWidth(detail), (int) (h * .64));
+            String[] labels = {"完成深度", "搜索节点", "用时"};
+            String[] values = stats == null ? new String[]{"—", "—", "—"} :
+                    new String[]{stats.depth == 0 ? "直判" : stats.depth + " 层",
+                            String.format(Locale.ROOT, "%,d", stats.nodes), stats.millis + " ms"};
+            for (int i = 0; i < 3; i++) {
+                double x = 56 + i * 104;
+                a.setColor(INK);
+                a.setFont(font(16, true));
+                center(a, values[i], x, h * .78);
+                a.setColor(MUTED);
+                a.setFont(font(12, false));
+                center(a, labels[i], x, h * .91);
+            }
+            a.dispose();
+        }
+    }
+
+    private static final class TimelineUI extends javax.swing.plaf.basic.BasicSliderUI {
+        TimelineUI(JSlider slider) { super(slider); }
+        @Override public void paintTrack(Graphics g) {
+            Graphics2D a = smooth(g);
+            int y = trackRect.y + trackRect.height / 2 - 2;
+            a.setColor(LINE);
+            a.fillRoundRect(trackRect.x, y, trackRect.width, 4, 4, 4);
+            a.setColor(JADE);
+            a.fillRoundRect(trackRect.x, y, thumbRect.x + thumbRect.width / 2 - trackRect.x, 4, 4, 4);
+            a.dispose();
+        }
+        @Override public void paintThumb(Graphics g) {
+            Graphics2D a = smooth(g);
+            a.setColor(slider.isEnabled() ? JADE : MUTED);
+            a.fillOval(thumbRect.x + thumbRect.width / 2 - 6, thumbRect.y + thumbRect.height / 2 - 6, 12, 12);
+            a.dispose();
         }
     }
 }
