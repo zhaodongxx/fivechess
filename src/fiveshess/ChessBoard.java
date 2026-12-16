@@ -24,8 +24,6 @@ public class ChessBoard extends JPanel {
 
     public int[][] chesses = new int[GRIDS_NUM][GRIDS_NUM];
     public LinkedHashMap<String, String> playOrder = new LinkedHashMap<>();
-    // 当前棋局下所有棋子的最小x，最大x，最小y，最大y，用于缩小搜索落子点的范围
-    private static int minx, maxx, miny, maxy;
     public ChessmanEnum chessman = ChessmanEnum.BLACK_CHESS;
     Font font = new Font("雅黑", Font.BOLD, 25);
     JLabel jLabel;
@@ -320,25 +318,6 @@ public class ChessBoard extends JPanel {
         int y = point.getY();
         chesses[x][y] = chessman.getCode();
         playOrder.put(x + "-" + y, String.valueOf(playOrder.size() + 1));
-        minx = Math.min(minx, x);
-        maxx = Math.max(maxx, x);
-        miny = Math.min(miny, y);
-        maxy = Math.max(maxy, y);
-    }
-
-    /**
-     * 生成所有可以落子的点
-     */
-    public static ArrayList<Point> gen(int[][] chessBoard) {
-        ArrayList<Point> points = new ArrayList<>();
-        for (int i = Math.max(minx - 2, 0); i < Math.min(maxx + 2, GRIDS_NUM); i++) {
-            for (int j = Math.max(miny - 2, 0); j < Math.min(maxy + 2, GRIDS_NUM); j++) {
-                if (chessBoard[i][j] == 0) {
-                    points.add(new Point(i, j));
-                }
-            }
-        }
-        return points;
     }
 
     /**
@@ -354,6 +333,9 @@ public class ChessBoard extends JPanel {
 
             JOptionPane.showMessageDialog(null, sb.toString());
             jLabel.setText(chessman.getName() + "获胜");
+        } else if (Judge.full(chesses)) {
+            gameOver = true;
+            jLabel.setText("和棋");
         }
     }
 }

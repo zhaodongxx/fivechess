@@ -1,112 +1,51 @@
 package fiveshess;
 
-import static fiveshess.ChessBoard.GRIDS_NUM;
+/** 自由五子棋。坐标从 0 起，棋盘按 board[x][y] 存储。 */
+public final class Judge {
+    private static final int GRIDS_NUM = Judge.SIZE;
+    public static final int SIZE = 15;
+    static final int[][] DIRECTIONS = {{1, 0}, {0, 1}, {1, 1}, {1, -1}};
 
-/**
- * 裁判
- *
- * @author zhaodong5
- * @date 2021/3/23 18:56
- */
-public class Judge {
+    private Judge() {}
 
-    /**
-     * 判断胜负
-     */
-    public static boolean win(int[][] chesses, int currColor, Point point) {
-        int x = point.getX();
-        int y = point.getY();
-        int count = 1;
-        //Y
-        for (int i = 1; i <= 4; i++) {
-            if (y + i < GRIDS_NUM && currColor == chesses[x][y + i]) {
-                count++;
-            } else {
-                break;
-            }
-        }
-        for (int i = 1; i <= 4; i++) {
-            if (y - i >= 0 && currColor == chesses[x][y - i]) {
-                count++;
-            } else {
-                break;
-            }
-        }
-        if (count >= 5) {
-            return true;
-        }
-        //X
-        count = 1;
-        for (int i = 1; i <= 4; i++) {
-            if (x + i < GRIDS_NUM && currColor == chesses[x + i][y]) {
-                count++;
-            } else {
-                break;
-            }
-        }
-
-        for (int i = 1; i <= 4; i++) {
-            if (x - i >= 0 && currColor == chesses[x - i][y]) {
-                count++;
-            } else {
-                break;
-            }
-        }
-        if (count >= 5) {
-            return true;
-        }
-
-        count = 1;
-        for (int i = 1; i <= 4; i++) {
-            if (x + i < GRIDS_NUM && y + i < GRIDS_NUM && currColor == chesses[x + i][y + i]) {
-                count++;
-            } else {
-                break;
-            }
-        }
-
-        for (int i = 1; i <= 4; i++) {
-            if (x - i >= 0 && y - i >= 0 && currColor == chesses[x - i][y - i]) {
-                count++;
-            } else {
-                break;
-            }
-        }
-        if (count >= 5) {
-            return true;
-        }
-
-        //  "\"
-        count = 1;
-        for (int i = 1; i <= 4; i++) {
-            if (x - i >= 0 && y + i < GRIDS_NUM && currColor == chesses[x - i][y + i]) {
-                count++;
-            } else {
-                break;
-            }
-        }
-
-        for (int i = 1; i <= 4; i++) {
-            if (x + i < GRIDS_NUM && y - i >= 0 && currColor == chesses[x + i][y - i]) {
-                count++;
-            } else {
-                break;
-            }
-        }
-        if (count >= 5) {
-            return true;
-        }
-
-        return false;
+    public static boolean inside(int x, int y) {
+        return x >= 0 && x < SIZE && y >= 0 && y < SIZE;
     }
 
-    /**
-     * 对局势进行评估。
-     *
-     * @param chessBoard
-     * @param chessmanEnum
-     * @return
-     */
+    public static boolean win(int[][] board, int color, Point move) {
+        return winningLine(board, color, move) != null;
+    }
+
+    /** 返回经过最后一手的连线两个端点，长连也算赢。 */
+    static Point[] winningLine(int[][] board, int color, Point move) {
+        if (move == null || color == 0) return null;
+        int x = move.getX(), y = move.getY();
+        if (!inside(x, y) || board[x][y] != color) return null;
+        for (int[] d : DIRECTIONS) {
+            int dx = d[0], dy = d[1];
+            int a = count(board, color, x, y, dx, dy);
+            int b = count(board, color, x, y, -dx, -dy);
+            if (a + b >= 4) {
+                return new Point[] {new Point(x - b * dx, y - b * dy),
+                                    new Point(x + a * dx, y + a * dy)};
+            }
+        }
+        return null;
+    }
+
+    private static int count(int[][] board, int color, int x, int y, int dx, int dy) {
+        int n = 0;
+        while (inside(x += dx, y += dy) && board[x][y] == color) n++;
+        return n;
+    }
+
+    static boolean full(int[][] board) {
+        for (int[] column : board) {
+            for (int cell : column) if (cell == 0) return false;
+        }
+        return true;
+    }
+
     public static int evaluate(int[][] chessBoard, ChessmanEnum chessmanEnum) {
         int blackScore = 0;
         int whiteScore = 0;

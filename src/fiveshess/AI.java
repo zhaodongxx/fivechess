@@ -3,117 +3,84 @@ package fiveshess;
 import java.util.ArrayList;
 import java.util.List;
 
-import static fiveshess.ChessBoard.GRIDS_NUM;
-import static fiveshess.ChessmanEnum.BLACK_CHESS;
-import static fiveshess.ChessmanEnum.WHITE_CHESS;
+import static fiveshess.Judge.SIZE;
 
-/**
- * Created by zhaod on 2017/2/16 10:31
- */
 public class AI {
+    private static final int WIN = 500_000_000;
 
-    private static int level = 3;
-
-    public AI() {
+    public static Point bingo(int[][] board, ChessmanEnum side, int order) {
+        return choose(board, side, order < 11 ? 1 : 3);
     }
 
-    public static Point bingo(int[][] chessBoard, ChessmanEnum chessmanEnum, int order) {
-        // 前10步用评估算法
-        if (order < 11) {
-            return evaluate(chessBoard, chessmanEnum);
+    public static Point alpha_beta(int[][] board, ChessmanEnum side) {
+        return choose(board, side, 3);
+    }
+
+    private static Point choose(int[][] board, ChessmanEnum side, int depth) {
+        List<Point> moves = candidates(board);
+        Point best = null;
+        int score = -WIN;
+        for (Point p : moves) {
+            if (wins(board, side, p)) return p;
         }
-        return alpha_beta(chessBoard, chessmanEnum);
-    }
-
-    /**
-     * 评估算法
-     */
-    public static Point evaluate(int[][] chessBoard, ChessmanEnum chessmanEnum) {
-        int bestX = 8;
-        int bestY = 6;
-        int bestScore = 1;
-        for (int i = 0; i < GRIDS_NUM; i++) {
-            for (int j = 0; j < GRIDS_NUM; j++) {
-                if (chessBoard[i][j] != 1 && chessBoard[i][j] != 2) {
-                    int score = Judge.evaluatePoint(chessBoard, i, j, chessmanEnum);
-                    score += Judge.evaluatePoint(chessBoard, i, j, chessmanEnum.next());
-                    if (score > bestScore) {
-                        bestScore = score;
-                        bestX = i;
-                        bestY = j;
-                    }
-                }
+        for (Point p : moves) {
+            if (wins(board, side.next(), p)) return p;
+        }
+        for (Point p : moves) {
+            int value = search(board, side, p, depth, score, WIN);
+            if (best == null || value > score) {
+                best = p;
+                score = value;
             }
         }
-        return new Point(bestX, bestY);
+        return best;
     }
 
-    /**
-     * 极大极小值+α-β剪枝算法
-     */
-    public static Point alpha_beta(int[][] chessBoard, ChessmanEnum chessmanEnum) {
+    private static boolean wins(int[][] board, ChessmanEnum side, Point p) {
+        board[p.getX()][p.getY()] = side.getCode();
+        boolean win = Judge.win(board, side.getCode(), p);
+        board[p.getX()][p.getY()] = 0;
+        return win;
+    }
 
-        long start = System.currentTimeMillis();
+    // 每一层都从当前落子方的视角计分，换边就取负。
+    private static int search(int[][] board, ChessmanEnum side, Point move,
+                              int depth, int alpha, int beta) {
+        board[move.getX()][move.getY()] = side.getCode();
+        try {
+            if (Judge.win(board, side.getCode(), move)) return WIN - 4 + depth;
+            if (Judge.full(board)) return 0;
+            if (depth == 1) {
+                int white = Judge.evaluate(board, side);
+                return side == ChessmanEnum.WHITE_CHESS ? white : -white;
+            }
+            for (Point reply : candidates(board)) {
+                beta = Math.min(beta, -search(board, side.next(), reply, depth - 1, -beta, -alpha));
+                if (beta <= alpha) break;
+            }
+            return beta;
+        } finally {
+            board[move.getX()][move.getY()] = 0;
+        }
+    }
 
-        int bestScore = Integer.MIN_VALUE;
-        Point bestPoint = new Point(0, 0);
-        ArrayList<Point> points = ChessBoard.gen(chessBoard);
-        List<Point> steps = new ArrayList<>();
-        for (Point point : points) {
-            int score = getScore(1, chessBoard, point.getX(), point.getY(), Integer.MIN_VALUE, Integer.MAX_VALUE, chessmanEnum);
-            if (chessmanEnum == WHITE_CHESS && score >= bestScore) {
-                bestScore = score;
-                bestPoint = point;
-            } else if (chessmanEnum == BLACK_CHESS && score <= bestScore) {
-                bestScore = score;
-                bestPoint = point;
+    static List<Point> candidates(int[][] board) {
+        List<Point> moves = new ArrayList<>();
+        for (int x = 0; x < SIZE; x++) {
+            for (int y = 0; y < SIZE; y++) {
+                if (board[x][y] == 0 && nearStone(board, x, y)) moves.add(new Point(x, y));
             }
         }
-
-        long l = (System.currentTimeMillis() - start);
-        System.out.println("最优步数: x：" + bestPoint.getX() + ",Y：" + bestPoint.getY() + "(" + bestScore + ")，耗时：" + l + "ms");
-
-        return bestPoint;
+        if (moves.isEmpty() && !Judge.full(board)) moves.add(new Point(SIZE / 2, SIZE / 2));
+        return moves;
     }
 
-    /**
-     * 得到分数
-     * <p>
-     * WHITE_CHESS  MAX alpha
-     * BLACK_CHESS MIN beta
-     */
-    public static int getScore(int deep, int[][] chessBoard, int x, int y, int alpha, int beta, ChessmanEnum chessmanEnum) {
-        chessBoard[x][y] = chessmanEnum.getCode();
-        if (deep == level) {
-            int evaluate = Judge.evaluate(chessBoard, chessmanEnum);
-            chessBoard[x][y] = 0;
-            return evaluate;
-        }
-
-        ArrayList<Point> gen = ChessBoard.gen(chessBoard);
-        ChessmanEnum nextChessmanEnum = chessmanEnum.next();
-
-        for (Point point : gen) {
-            int score = getScore(deep + 1, chessBoard, point.getX(), point.getY(), alpha, beta, nextChessmanEnum);
-            if (nextChessmanEnum == WHITE_CHESS) {
-                alpha = Math.max(alpha, score);
-                // 剪枝
-                if (alpha >= beta) {
-                    chessBoard[x][y] = 0;
-                    return alpha;
-                }
-            } else {
-                beta = Math.min(beta, score);
-                // 剪枝
-                if (alpha >= beta) {
-                    chessBoard[x][y] = 0;
-                    return beta;
-                }
+    private static boolean nearStone(int[][] board, int x, int y) {
+        for (int i = Math.max(0, x - 2); i <= Math.min(SIZE - 1, x + 2); i++) {
+            for (int j = Math.max(0, y - 2); j <= Math.min(SIZE - 1, y + 2); j++) {
+                if (board[i][j] != 0) return true;
             }
         }
-
-        chessBoard[x][y] = 0;
-        return nextChessmanEnum == WHITE_CHESS ? alpha : beta;
+        return false;
     }
-
 }
