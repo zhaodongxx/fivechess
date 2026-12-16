@@ -50,6 +50,70 @@ public final class Regression {
             for (int y = 0; y < 15; y++) draw[x][y] = 1 + ((x + 2 * y) % 4) / 2;
         }
         check(Judge.full(draw) && AI.alpha_beta(draw, WHITE_CHESS) == null, "full board");
+        engine();
         System.out.println("PASS " + checks + " checks");
+    }
+
+    private static void engine() {
+        int[][] b = new int[15][15];
+        java.util.Random random = new java.util.Random(106);
+        Position state = new Position(b);
+        int[] order = new int[100];
+        for (int i = 0; i < 200; i++) {
+            if (i < 100) {
+                int p;
+                do { p = random.nextInt(225); } while (state.stones[p] != 0);
+                order[i] = p;
+                state.play(p, i % 2 + 1);
+                b[p % 15][p / 15] = i % 2 + 1;
+            } else {
+                int p = order[199 - i];
+                state.undo(p);
+                b[p % 15][p / 15] = 0;
+            }
+            Position rebuilt = new Position(b);
+            check(state.hash == rebuilt.hash && state.count == rebuilt.count, "hash after make/unmake");
+            check(Arrays.equals(state.nearby, rebuilt.nearby), "neighbors after make/unmake");
+            check(Arrays.equals(state.black, rebuilt.black) && Arrays.equals(state.white, rebuilt.white),
+                    "incremental patterns");
+            int balance = 0;
+            for (int p = 0; p < 225; p++) {
+                if (state.stones[p] != 0) continue;
+                balance += state.black[p] - state.white[p];
+                if (i % 10 != 0) continue;
+                for (int color = 1; color <= 2; color++) {
+                    b[p % 15][p / 15] = color;
+                    boolean wins = Judge.win(b, color, Position.point(p));
+                    check(wins == (state.scores(color)[p] >= Pattern.FIVE), "line vs table");
+                    b[p % 15][p / 15] = 0;
+                }
+            }
+            check(balance == state.balance, "incremental score");
+        }
+        check(state.hash == 0 && state.balance == 0, "empty restore");
+        b[3][7] = b[4][7] = b[6][7] = b[5][5] = b[5][6] = 1;
+        b[2][7] = 2;
+        state = new Position(b);
+        long original = state.hash;
+        ThreatSearch vcf = new ThreatSearch(state, System.nanoTime() + 2_000_000_000L, 20000);
+        check(vcf.find(1, 3, false) == 7 * 15 + 5, "VCF cross");
+        check(original == state.hash, "VCF undo");
+        b = new int[15][15];
+        b[6][7] = b[8][7] = b[7][6] = b[7][8] = 2;
+        state = new Position(b);
+        check(state.white[112] == 7000, "double three");
+        ThreatSearch vct = new ThreatSearch(state, System.nanoTime() + 2_000_000_000L, 100000);
+        check(vct.find(2, 2, false) < 0, "no continuous four");
+        check(vct.find(2, 2, true) == 112, "VCT double three");
+        at(AI.think(b, WHITE_CHESS, Difficulty.HARD).move, 7, 7, "find winning fork");
+        b[0][0] = b[1][0] = b[2][0] = 1;
+        check(new ThreatSearch(new Position(b), System.nanoTime() + 2_000_000_000L, 50000)
+                .find(2, 2, true) < 0, "do not overlook a counter-four");
+        AI.Result timeout = AI.search(middle(), WHITE_CHESS, Difficulty.MASTER, 8, 0);
+        check(timeout.depth == 0 && timeout.move != null, "deadline fallback");
+        for (Difficulty level : Difficulty.values()) {
+            AI.Result r = AI.search(middle(), WHITE_CHESS, level, 3, 1000);
+            check(r.move != null && r.depth == 3, "complete depth " + level);
+        }
     }
 }
