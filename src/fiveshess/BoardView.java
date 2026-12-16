@@ -99,20 +99,26 @@ final class BoardView extends JPanel {
             a.drawLine(line[0].getX() * spacing, line[0].getY() * spacing,
                        line[1].getX() * spacing, line[1].getY() * spacing);
         }
-        if (hint != null) {
-            int x = hint.getX() * spacing, y = hint.getY() * spacing, r = spacing / 3;
-            a.setColor(JADE);
-            a.fillOval(x - r, y - r, r * 2, r * 2);
-            a.setColor(Color.WHITE);
-            a.setFont(font(spacing / 3, true));
-            center(a, "荐", x, y - 1);
+        if (game.reviewing() && hint != null) {
+            Point actual = game.move(game.step());
+            if (!actual.toString().equals(hint.toString())) marker(a, actual, RED, "实");
         }
+        if (hint != null) marker(a, hint, JADE, "荐");
         if (hover != null && interactive) {
             a.setComposite(AlphaComposite.SrcOver.derive(.48f));
             stone(a, hover.getX() * spacing, hover.getY() * spacing, (int) (spacing * .43),
                     game.human == ChessmanEnum.BLACK_CHESS);
         }
         a.dispose();
+    }
+
+    private void marker(Graphics2D a, Point p, Color color, String label) {
+        int x = p.getX() * spacing, y = p.getY() * spacing, r = spacing / 3;
+        a.setColor(color);
+        a.fillOval(x - r, y - r, r * 2, r * 2);
+        a.setColor(Color.WHITE);
+        a.setFont(font(spacing / 3, true));
+        center(a, label, x, y - 1);
     }
 
     static void stone(Graphics2D a, int x, int y, int r, boolean black) {

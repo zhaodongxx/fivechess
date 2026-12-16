@@ -48,6 +48,18 @@ final class InterfaceTest {
             check(game.last().toString().equals("H8") && game.humanTurn(), "AI black");
             click("上一步");
             check(game.step() == 0 && game.total() == 1, "review from start");
+            click("分析");
+        });
+        waitForButton("分析");
+        SwingUtilities.invokeAndWait(() -> {
+            check(game.step() == 0 && game.total() == 1, "analysis does not play");
+            click("从此试下");
+            int x = board.getWidth() / 2, y = board.getHeight() / 2 - 2;
+            check(board.hit(x, y) != null, "trial accepts alternative move");
+            board.dispatchEvent(new MouseEvent(board, MouseEvent.MOUSE_PRESSED,
+                    System.currentTimeMillis(), 0, x, y, 1, false, MouseEvent.BUTTON1));
+            click("返回原局");
+            check(board.hit(x, y) == null && game.reviewing(), "trial returns to review");
             click("最新");
             check(game.step() == 1 && game.humanTurn(), "review to end");
             click("播放");
@@ -58,14 +70,16 @@ final class InterfaceTest {
             check(game.difficulty == Difficulty.MASTER && game.total() == 1, "switch level");
             click("提示");
         });
+        waitForButton("提示");
+        SwingUtilities.invokeAndWait(() -> check(game.total() == 1, "hint does not play"));
+    }
+
+    private static void waitForButton(String name) throws Exception {
         for (int i = 0; i < 100; i++) {
             Thread.sleep(30);
             boolean[] done = {false};
-            SwingUtilities.invokeAndWait(() -> done[0] = find(view, JButton.class, "提示").isEnabled());
-            if (done[0]) {
-                SwingUtilities.invokeAndWait(() -> check(game.total() == 1, "hint does not play"));
-                return;
-            }
+            SwingUtilities.invokeAndWait(() -> done[0] = find(view, JButton.class, name).isEnabled());
+            if (done[0]) return;
         }
         throw new AssertionError("hint timeout");
     }

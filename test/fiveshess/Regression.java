@@ -51,9 +51,41 @@ public final class Regression {
         }
         check(Judge.full(draw) && AI.alpha_beta(draw, WHITE_CHESS) == null, "full board");
         engine();
+        defense();
         GameTest.run();
         InterfaceTest.run();
         System.out.println("PASS " + checks + " checks");
+    }
+
+    private static void defense() {
+        String[] oldMoves = {"F7", "I10", "K6", "E9"};
+        for (int i = 0; i < oldMoves.length; i++) {
+            int[][] b = DefenseBenchmark.game(i);
+            Difficulty level = i == 0 ? Difficulty.EASY : Difficulty.NORMAL;
+            int depth = i == 0 ? 3 : 4;
+            check(DefenseBenchmark.reply(b, Point.parse(oldMoves[i]), depth) >= 0, "old counterattack " + i);
+            AI.Result answer = AI.search(b, BLACK_CHESS, level, level.depth, 5000);
+            check(DefenseBenchmark.reply(b, answer.move, depth) < 0, "avoid forcing line " + i);
+        }
+        at(AI.counterAfter(DefenseBenchmark.game(1), BLACK_CHESS, Point.parse("I10")),
+                7, 7, "explain H8 counter");
+        int[][] finalMove = new int[15][15];
+        for (int x = 0; x < 4; x++) finalMove[x][0] = 1;
+        for (int x = 0; x < 4; x++) finalMove[x][1] = 2;
+        check(AI.counterAfter(finalMove, BLACK_CHESS, Point.parse("E15")) == null, "no reply after win");
+        // 反色后同样应识别连续威胁。
+        int[][] b = DefenseBenchmark.game(1);
+        for (int[] col : b) {
+            for (int i = 0; i < col.length; i++) if (col[i] != 0) col[i] = 3 - col[i];
+        }
+        Point white = AI.search(b, WHITE_CHESS, Difficulty.NORMAL, 5, 5000).move;
+        check(DefenseBenchmark.reply(DefenseBenchmark.game(1), white, 4) < 0, "reverse colors");
+
+        // 无法救回的棋局也必须给出合法应手。
+        int[][] lost = new int[15][15];
+        for (int x = 4; x < 8; x++) lost[x][7] = 1;
+        Point p = AI.think(lost, WHITE_CHESS, Difficulty.NORMAL).move;
+        check(p.getY() == 7 && (p.getX() == 3 || p.getX() == 8), "lost but legal");
     }
 
     private static void engine() {

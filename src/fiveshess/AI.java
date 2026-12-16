@@ -15,6 +15,8 @@ public final class AI {
     private final long budget;
     private final int maxDepth;
     private final int[][] moves, priorities;
+    private final boolean[] unsafe = new boolean[CELLS];
+    private long searchBudget;
     private int rootMove, completed;
     private long nodes, hits;
 
@@ -51,6 +53,19 @@ public final class AI {
         return new AI(source, level, depth, millis).choose(side.getCode());
     }
 
+    /** 复盘时仅检查原谱下一手留下的反击，不能证明时不作断言。 */
+    static Point counterAfter(int[][] source, ChessmanEnum side, Point actual) {
+        if (actual == null || Thread.currentThread().isInterrupted()) return null;
+        int p = actual.getY() * Judge.SIZE + actual.getX();
+        Position position = new Position(source);
+        int color = side.getCode();
+        if (position.stones[p] != 0 || position.scores(color)[p] >= FIVE) return null;
+        position.play(p, color);
+        ThreatSearch reply = new ThreatSearch(position, System.nanoTime() + 150_000_000L, 8000);
+        int counter = reply.find(3 - color, 4, true);
+        return counter < 0 ? null : point(counter);
+    }
+
     // 保留原项目调用入口。
     public static Point bingo(int[][] source, ChessmanEnum side, int order) {
         return think(source, side, Difficulty.NORMAL).move;
@@ -71,7 +86,7 @@ public final class AI {
         if (board.count == 1) {
             return result(board.stones[CENTER] == 0 ? CENTER : CENTER + 16, "开局应手");
         }
-        generate(color, 0, -1);
+        int count = generate(color, 0, -1);
         int best = moves[0][0]; // 超时也能退回一个合法着法
         if (board.scores(color)[best] >= FIVE) return result(best, "直接成五");
         if (board.scores(3 - color)[best] >= FIVE) return result(best, "阻止成五");
@@ -85,6 +100,28 @@ public final class AI {
             nodes += forcing.nodes;
             if (move >= 0) return result(move, vcf ? "连续冲四" : "连续威胁");
         }
+        // 给反击检查留出时间。一般只需验证主搜索选出的一个点。
+        searchBudget = budget * 4 / 5;
+        int original = iterative(color, best);
+        int originalDepth = completed;
+        best = original;
+        searchBudget = budget;
+        for (int i = 0; i < count; i++) {
+            if (!refuted(color, best)) {
+                return result(best, best == original ? explain(color, best) : "防连续威胁");
+            }
+            unsafe[best] = true;
+            if (i + 1 == count || System.nanoTime() - start >= budget) break;
+            // 只改变根节点的候选集，子树仍可使用前一轮缓存。
+            generate(color, 0, -1);
+            best = iterative(color, moves[0][0]);
+        }
+        completed = originalDepth;
+        return result(original, "尽量延缓攻势");
+    }
+
+    private int iterative(int color, int best) {
+        completed = 0;
         for (int depth = 1; depth <= maxDepth; depth++) {
             try {
                 int score = negamax(color, depth, 0, -INF, INF);
@@ -95,12 +132,40 @@ public final class AI {
                 break; // 只采用完整搜完的一轮
             }
         }
-        return result(best, "局面搜索");
+        return best;
+    }
+
+    // 查证对手下一手能否发起连续进攻。没有搜完时不排除候选。
+    private boolean refuted(int color, int p) {
+        if (board.count < 5 || Thread.currentThread().isInterrupted()) return false;
+        int depth = Math.min(5, Math.max(3, level.forcing + 1));
+        ThreatSearch reply = new ThreatSearch(board, start + budget, 6000);
+        board.play(p, color);
+        try {
+            return reply.find(3 - color, depth, true) >= 0;
+        } finally {
+            nodes += reply.nodes;
+            board.undo(p);
+        }
+    }
+
+    private String explain(int color, int p) {
+        int own = board.scores(color)[p], other = board.scores(3 - color)[p];
+        if (own >= 40_000) return "四三进攻";
+        if (own >= FOUR) return "冲四抢先";
+        if (other >= OPEN_FOUR) return "封堵活四点";
+        if (own >= 7000) return "制造双三";
+        if (other >= 7000 && other < FOUR) return "防守双三";
+        if (other >= FOUR) return "封堵冲四点";
+        if (own >= THREE && other >= THREE) return "攻防兼顾";
+        if (own >= THREE) return "形成活三";
+        if (other >= THREE) return "限制活三";
+        return "布局争先";
     }
 
     private int negamax(int color, int depth, int ply, int alpha, int beta) {
         nodes++;
-        if (Thread.currentThread().isInterrupted() || System.nanoTime() - start >= budget) {
+        if (Thread.currentThread().isInterrupted() || System.nanoTime() - start >= searchBudget) {
             throw new Expired();
         }
         if (board.count == CELLS) return 0;
@@ -110,8 +175,8 @@ public final class AI {
         Entry entry = table[slot];
         int preferred = -1;
         if (entry != null && entry.key == key) {
-            preferred = entry.move;
-            if (entry.depth >= depth) {
+            if (!unsafe[entry.move] || ply > 0) preferred = entry.move;
+            if (ply > 0 && entry.depth >= depth) {
                 hits++;
                 if (entry.bound == Entry.EXACT) return entry.score;
                 if (entry.bound == Entry.LOWER) alpha = Math.max(alpha, entry.score);
@@ -131,7 +196,15 @@ public final class AI {
             board.play(p, color);
             int score;
             try {
-                score = -negamax(3 - color, depth - 1, ply + 1, -beta, -alpha);
+                // 主变搜索：后续着法先用窄窗口判断能否超过当前最佳。
+                if (i == 0 || depth == 1) {
+                    score = -negamax(3 - color, depth - 1, ply + 1, -beta, -alpha);
+                } else {
+                    score = -negamax(3 - color, depth - 1, ply + 1, -alpha - 1, -alpha);
+                    if (score > alpha && score < beta) {
+                        score = -negamax(3 - color, depth - 1, ply + 1, -beta, -alpha);
+                    }
+                }
             } finally {
                 board.undo(p);
             }
@@ -185,6 +258,7 @@ public final class AI {
         int block = -1, fork = -1, size = 0;
         for (int p = 0; p < CELLS; p++) {
             if (board.stones[p] != 0 || board.nearby[p] == 0) continue;
+            if (ply == 0 && unsafe[p]) continue;
             if (own[p] >= FIVE) {
                 list[0] = p;
                 return 1;

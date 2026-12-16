@@ -26,6 +26,13 @@ final class GameTest {
         game.seek(3);
         check(!game.finished() && game.reviewing() && !game.canUndo(), "reviewing");
         check(!game.play(Point.parse("O15")), "history protected");
+        Game alternate = game.trial();
+        check(alternate.human == WHITE_CHESS && alternate.humanTurn(), "try as player to move");
+        check(!alternate.canUndo() && alternate.total() == 3, "locked trial prefix");
+        check(alternate.play(Point.parse("O15")), "play another line");
+        alternate.undo();
+        check(alternate.total() == 3 && game.total() == 9 && game.step() == 3, "independent histories");
+        check(game.move(3).toString().equals("B2"), "next actual move preserved");
         Path temp = Files.createTempFile("fivechess-test-", ".gomoku");
         try {
             GameRecord.save(game, temp);

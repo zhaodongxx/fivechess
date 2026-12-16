@@ -12,6 +12,7 @@ final class Game {
     private final List<Point> history = new ArrayList<>();
     private final int[][] board = new int[SIZE][SIZE];
     private int cursor;
+    private int trialStart;
     private Point[] line;
 
     Game(ChessmanEnum human, Difficulty difficulty) {
@@ -35,9 +36,23 @@ final class Game {
         return copy;
     }
 
-    boolean legal(Point p) {
-        return p != null && !reviewing() && !finished() && Judge.inside(p.getX(), p.getY())
+    // 复盘允许查询空点，但不能直接往原谱里落子。
+    boolean empty(Point p) {
+        return p != null && Judge.inside(p.getX(), p.getY())
                 && board[p.getX()][p.getY()] == 0;
+    }
+
+    boolean legal(Point p) {
+        return !reviewing() && !finished() && empty(p);
+    }
+
+    Game trial() {
+        if (!reviewing()) throw new IllegalStateException("请先回到想试下的局面");
+        Game copy = new Game(turn(), difficulty);
+        copy.history.addAll(history.subList(0, cursor));
+        copy.seek(cursor);
+        copy.trialStart = cursor;
+        return copy;
     }
 
     boolean play(Point p) {
@@ -63,7 +78,7 @@ final class Game {
     }
 
     boolean canUndo() {
-        return !reviewing() && total() > (human == BLACK_CHESS ? 0 : 1);
+        return !reviewing() && total() > trialStart && total() > (human == BLACK_CHESS ? 0 : 1);
     }
 
     void undo() {

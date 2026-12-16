@@ -15,12 +15,13 @@ import static fiveshess.Theme.Button;
 /** 游戏入口。棋局和界面始终在 Swing 事件线程更新，后台线程只读棋盘快照。 */
 public final class ChessBoard extends JPanel {
     public static final int GRIDS_NUM = Judge.SIZE;
+    private Game original; // 试下时保留原局和回放位置
     private Game game = new Game(BLACK_CHESS, Difficulty.NORMAL);
     private final BoardView board = new BoardView(this::play);
     private final Status status = new Status();
     private SwingWorker<AI.Result, Void> worker;
     private AI.Result stats;
-    private Point hint;
+    private Point hint, counter;
     private boolean numbers = true, updatingSlider;
     private String error;
     private final Timer replay = new Timer(800, e -> seek(game.step() + 1));
@@ -31,10 +32,13 @@ public final class ChessBoard extends JPanel {
     private final Button undo = new Button("悔棋", Style.SECONDARY, this::undo);
     private final Button suggest = new Button("提示", Style.SECONDARY, this::suggest);
     private final Button number = new Button("手数", Style.SECONDARY, this::toggleNumbers);
+    private final Button trial = new Button("从此试下", Style.SECONDARY, this::toggleTrial);
     private final Button previous = new Button("上一步", Style.PLAIN, () -> manualSeek(game.step() - 1));
     private final Button next = new Button("下一步", Style.PLAIN, () -> manualSeek(game.step() + 1));
     private final Button auto = new Button("播放", Style.SECONDARY, this::toggleReplay);
     private final Button live = new Button("最新", Style.PLAIN, () -> manualSeek(game.total()));
+    private final Button restartButton = new Button("开始新局", Style.PRIMARY, () -> restart(game.human));
+    private final Button loadButton = header("载入棋谱", () -> files(false));
     private final JSlider slider = new JSlider(0, 0, 0);
     private final JLabel progress = label("0 / 0", 13, false, MUTED);
 
@@ -57,7 +61,7 @@ public final class ChessBoard extends JPanel {
         setBackground(PAPER);
         Banner banner = new Banner();
         banner.add(header("保存棋谱", () -> files(true)));
-        banner.add(header("载入棋谱", () -> files(false)));
+        banner.add(loadButton);
         banner.add(header("帮助", this::help));
         add(banner, BorderLayout.NORTH);
 
@@ -133,7 +137,7 @@ public final class ChessBoard extends JPanel {
         }
         card.add(row(levels));
         card.add(row(undo, suggest, number));
-        card.add(new Button("开始新局", Style.PRIMARY, () -> restart(game.human)));
+        card.add(restartButton);
         black.setToolTipText("切换执子会开始新局");
         white.setToolTipText(black.getToolTipText());
         undo.setToolTipText("撤回至上一次由你落子的位置  Ctrl+Z");
@@ -147,7 +151,13 @@ public final class ChessBoard extends JPanel {
         card.setBorder(BorderFactory.createEmptyBorder(8, 17, 13, 17));
         JPanel title = panel(new BorderLayout());
         title.add(label("棋局回放", 15, true, INK), BorderLayout.WEST);
-        title.add(progress, BorderLayout.EAST);
+        trial.setPreferredSize(new Dimension(86, 26));
+        trial.setToolTipText("回到之前的任意一步，从轮到的一方试下，原棋谱会保留");
+        JPanel options = panel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
+        options.add(trial);
+        title.add(options, BorderLayout.EAST);
+        progress.setHorizontalAlignment(SwingConstants.CENTER);
+        title.add(progress, BorderLayout.CENTER);
         card.add(title);
         slider.setOpaque(false);
         slider.setFocusable(false);
@@ -173,7 +183,7 @@ public final class ChessBoard extends JPanel {
     }
 
     private void restart(ChessmanEnum human) {
-        if (!confirmReplace()) return;
+        if (original != null || !confirmReplace()) return;
         replace(new Game(human, game.difficulty));
     }
 
@@ -214,7 +224,27 @@ public final class ChessBoard extends JPanel {
     }
 
     private void suggest() {
-        if (worker == null && game.humanTurn()) search(true);
+        if (worker != null || !(game.humanTurn() || game.reviewing())) return;
+        replay.stop();
+        search(true);
+    }
+
+    private void toggleTrial() {
+        if (original != null) {
+            Game saved = original;
+            original = null;
+            replace(saved);
+        } else if (game.reviewing()) {
+            original = game;
+            Point recommendation = hint;
+            AI.Result analysis = stats;
+            replace(game.trial());
+            if (recommendation != null) {
+                hint = recommendation;
+                stats = analysis;
+                refresh();
+            }
+        }
     }
 
     private void cancel() {
@@ -222,6 +252,7 @@ public final class ChessBoard extends JPanel {
         worker = null;
         if (hint != null) stats = null;
         hint = null;
+        counter = null;
         error = null;
     }
 
@@ -233,13 +264,21 @@ public final class ChessBoard extends JPanel {
     private void search(boolean forHint) {
         stats = null;
         hint = null;
+        counter = null;
         error = null;
         int[][] copy = game.snapshot();
         ChessmanEnum side = game.turn();
         Difficulty level = game.difficulty;
+        Point actual = game.reviewing() ? game.move(game.step()) : null;
         worker = new SwingWorker<AI.Result, Void>() {
+            private Point reply;
+
             @Override protected AI.Result doInBackground() {
-                return AI.think(copy, side, level);
+                AI.Result result = AI.think(copy, side, level);
+                if (actual != null && !actual.toString().equals(result.move.toString())) {
+                    reply = AI.counterAfter(copy, side, actual);
+                }
+                return result;
             }
 
             @Override protected void done() {
@@ -248,8 +287,9 @@ public final class ChessBoard extends JPanel {
                 worker = null;
                 try {
                     AI.Result result = get();
-                    if (!game.legal(result.move)) throw new IllegalStateException("无效落子");
+                    if (!game.empty(result.move)) throw new IllegalStateException("无效落子");
                     stats = result;
+                    counter = reply;
                     if (forHint) hint = result.move;
                     else game.play(result.move);
                 } catch (InterruptedException ex) {
@@ -300,7 +340,16 @@ public final class ChessBoard extends JPanel {
         for (Difficulty d : Difficulty.values()) levels[d.ordinal()].select(game.difficulty == d);
         number.select(numbers);
         undo.setEnabled(game.canUndo());
-        suggest.setEnabled(game.humanTurn() && worker == null);
+        boolean trying = original != null;
+        black.setEnabled(!trying);
+        white.setEnabled(!trying);
+        loadButton.setEnabled(!trying);
+        restartButton.setEnabled(!trying);
+        suggest.setText(game.reviewing() ? "分析" : "提示");
+        suggest.setEnabled((game.humanTurn() || game.reviewing()) && worker == null);
+        trial.setText(trying ? "返回原局" : "从此试下");
+        trial.setEnabled(trying || game.reviewing());
+        trial.select(trying);
         previous.setEnabled(game.step() > 0);
         next.setEnabled(game.reviewing());
         live.setEnabled(game.reviewing());
@@ -316,11 +365,12 @@ public final class ChessBoard extends JPanel {
     }
 
     private void files(boolean save) {
+        if (!save && original != null) return;
         replay.stop();
         refresh();
         JFileChooser dialog = new JFileChooser();
         dialog.setFileFilter(new FileNameExtensionFilter("五子棋棋谱 (*.gomoku)", "gomoku"));
-        if (save) dialog.setSelectedFile(new File("松间棋局.gomoku"));
+        if (save) dialog.setSelectedFile(new File(original == null ? "松间棋局.gomoku" : "松间试下.gomoku"));
         int choice = save ? dialog.showSaveDialog(this) : dialog.showOpenDialog(this);
         if (choice != JFileChooser.APPROVE_OPTION) return;
         File file = dialog.getSelectedFile();
@@ -347,6 +397,8 @@ public final class ChessBoard extends JPanel {
                 + "橙圈标记最新落子。提示只推荐位置，不自动落子。\n"
                 + "切换执子会重新开局。切换难度保留棋局。\n"
                 + "拖动进度条可回看棋局，点「最新」回到实战。保存包含完整棋谱。\n\n"
+                + "回放中按 H 分析当前一手，橙色「实」是原谱下一手，绿色「荐」是推荐。\n"
+                + "「从此试下」可走另一条路线，点「返回原局」丢弃试下并恢复原棋谱。\n\n"
                 + "Ctrl+N 新局      Ctrl+Z 悔棋      H 提示\n"
                 + "Ctrl+S 保存      Ctrl+O 载入      左右键逐手回放      End 最新",
                 "玩法与快捷键", JOptionPane.PLAIN_MESSAGE);
@@ -354,13 +406,16 @@ public final class ChessBoard extends JPanel {
 
     private String message() {
         if (error != null) return error;
-        if (game.reviewing()) return "回放中";
+        if (game.reviewing()) {
+            if (worker != null) return "正在分析";
+            return game.turn().getName() + (hint == null ? "待落子" : " · 第 " + (game.step() + 1) + " 手");
+        }
         if (game.finished()) {
             if (game.line() == null) return "和棋";
             return game.turn().next() == game.human ? "你赢了" : "电脑获胜";
         }
         if (worker != null) return game.humanTurn() ? "正在分析" : "电脑思考中";
-        return hint == null ? "轮到你落子" : "推荐 " + hint;
+        return hint == null ? (original == null ? "轮到你落子" : "试下 · 轮到你") : "推荐 " + hint;
     }
 
     private final class Status extends Card {
@@ -379,30 +434,49 @@ public final class ChessBoard extends JPanel {
             a.setFont(font(12, true));
             center(a, game.last() == null ? "黑棋先行" : "上手  " + game.last(), w - 61, h * .12);
             int y = (int) (h * .35);
-            for (int i = 0; i < 2; i++) {
-                int x = 32 + i * 158;
-                ChessmanEnum color = i == 0 ? game.human : game.human.next();
-                BoardView.stone(a, x, y, 12, color == BLACK_CHESS);
-                a.setFont(font(14, true));
-                a.setColor(INK);
-                a.drawString(i == 0 ? "玩家" : "电脑", x + 21, y + 5);
-                a.setColor(MUTED);
-                a.setFont(font(13, false));
-                a.drawString(color.getName(), x + 57, y + 5);
+            if (game.reviewing()) {
+                a.setFont(font(15, true));
+                a.setColor(RED);
+                a.drawString("实战  " + game.move(game.step()), 22, y + 5);
+                a.setColor(JADE);
+                if (hint != null) {
+                    boolean same = hint.toString().equals(game.move(game.step()).toString());
+                    a.drawString((same ? "与推荐一致  " : "推荐  ") + hint, 166, y + 5);
+                } else {
+                    a.setFont(font(13, false));
+                    a.drawString(worker == null ? "按 H 分析这一步" : "正在计算推荐点", 163, y + 5);
+                }
+            } else {
+                for (int i = 0; i < 2; i++) {
+                    int x = 32 + i * 158;
+                    ChessmanEnum color = i == 0 ? game.human : game.human.next();
+                    BoardView.stone(a, x, y, 12, color == BLACK_CHESS);
+                    a.setFont(font(14, true));
+                    a.setColor(INK);
+                    a.drawString(i == 0 ? "玩家" : "电脑", x + 21, y + 5);
+                    a.setColor(MUTED);
+                    a.setFont(font(13, false));
+                    a.drawString(color.getName(), x + 57, y + 5);
+                }
+                a.setFont(new Font("SansSerif", Font.BOLD, 11));
+                center(a, "VS", w / 2, y);
             }
-            a.setFont(new Font("SansSerif", Font.BOLD, 11));
-            center(a, "VS", w / 2, y);
             a.setColor(LINE);
             a.drawLine(18, h / 2, w - 18, h / 2);
             a.setColor(MUTED);
             a.setFont(font(13, false));
-            a.drawString(hint != null || (worker != null && game.humanTurn()) ? "提示分析" : "电脑分析", 19, (int) (h * .64));
+            boolean advising = hint != null || (worker != null && game.humanTurn());
+            String title = game.reviewing() ? "复盘分析" : advising ? "提示分析" : "电脑分析";
+            a.drawString(title, 19, (int) (h * .64));
             String detail = stats != null ? stats.reason : worker != null ? "搜索中" : "等待搜索";
-            a.setColor(JADE);
+            if (counter != null) {
+                detail = "实战后" + game.turn().next().getName() + "可走 " + counter + " 连攻";
+            }
+            a.setColor(counter == null ? JADE : RED);
             a.drawString(detail, w - 19 - a.getFontMetrics().stringWidth(detail), (int) (h * .64));
             String[] labels = {"完成深度", "搜索节点", "用时"};
             String[] values = stats == null ? new String[]{"—", "—", "—"} :
-                    new String[]{stats.depth == 0 ? "直判" : stats.depth + " 层",
+                    new String[]{stats.depth == 0 ? (stats.nodes == 0 ? "直判" : "战术") : stats.depth + " 层",
                             String.format(Locale.ROOT, "%,d", stats.nodes), stats.millis + " ms"};
             for (int i = 0; i < 3; i++) {
                 double x = 56 + i * 104;
