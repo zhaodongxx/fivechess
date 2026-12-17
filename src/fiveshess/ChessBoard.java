@@ -1,10 +1,10 @@
 package fiveshess;
 
 import javax.swing.*;
-import javax.swing.filechooser.FileNameExtensionFilter;
+import java.nio.file.Path;
 import java.awt.*;
 import java.awt.event.*;
-import java.io.File;
+
 import java.io.IOException;
 import java.util.concurrent.ExecutionException;
 import java.util.Locale;
@@ -38,6 +38,8 @@ public final class ChessBoard extends JPanel {
     private final Button auto = new Button("播放", Style.SECONDARY, this::toggleReplay);
     private final Button live = new Button("最新", Style.PLAIN, () -> manualSeek(game.total()));
     private final Button restartButton = new Button("开始新局", Style.PRIMARY, () -> restart(game.human));
+    private final Button saveButton = header("保存棋谱", () -> files(true));
+    private final Timer saved = new Timer(2000, e -> saveButton.setText("保存棋谱"));
     private final Button loadButton = header("载入棋谱", () -> files(false));
     private final JSlider slider = new JSlider(0, 0, 0);
     private final JLabel progress = label("0 / 0", 13, false, MUTED);
@@ -52,6 +54,7 @@ public final class ChessBoard extends JPanel {
             frame.setMinimumSize(new Dimension(848, 650));
             frame.setSize(Math.min(screen.width, height + 269), height);
             frame.setLocationRelativeTo(null);
+            if (java.util.Arrays.asList(args).contains("--maximized")) frame.setExtendedState(JFrame.MAXIMIZED_BOTH);
             frame.setVisible(true);
         });
     }
@@ -60,21 +63,18 @@ public final class ChessBoard extends JPanel {
         super(new BorderLayout());
         setBackground(PAPER);
         Banner banner = new Banner();
-        banner.add(header("保存棋谱", () -> files(true)));
+        saved.setRepeats(false);
+        banner.add(header("训练", this::training));
+        banner.add(saveButton);
         banner.add(loadButton);
         banner.add(header("帮助", this::help));
         add(banner, BorderLayout.NORTH);
 
-        JPanel body = panel(new BorderLayout(14, 0));
-        body.setBorder(BorderFactory.createEmptyBorder(12, 16, 14, 22));
-        body.add(board, BorderLayout.CENTER);
         JPanel sidebar = panel(new GridBagLayout());
-        sidebar.setPreferredSize(new Dimension(320, 0));
         addCard(sidebar, status, 0, 0.34);
         addCard(sidebar, controls(), 1, 0.42);
         addCard(sidebar, timeline(), 2, 0.24);
-        body.add(sidebar, BorderLayout.EAST);
-        add(body, BorderLayout.CENTER);
+        add(new PlayArea(board, sidebar), BorderLayout.CENTER);
         bind("control Z", this::undo);
         bind("control N", () -> restart(game.human));
         bind("control S", () -> files(true));
@@ -94,7 +94,8 @@ public final class ChessBoard extends JPanel {
 
     private Button header(String text, Runnable action) {
         Button b = new Button(text, Style.HEADER, action);
-        b.setPreferredSize(new Dimension(text.length() == 2 ? 60 : 90, 34));
+        b.setPreferredSize(new Dimension(text.length() == 2 ? 74 : 124, 46));
+        b.setFont(font(17, true));
         return b;
     }
 
@@ -364,26 +365,58 @@ public final class ChessBoard extends JPanel {
         status.repaint();
     }
 
+    private void training() {
+        replay.stop();
+        refresh();
+        Object[] choices = {"残局测评", "电脑对弈", "开局库", "取消"};
+        int choice = JOptionPane.showOptionDialog(this, "选择训练项目 · 当前难度 " + game.difficulty,
+                "训练", JOptionPane.DEFAULT_OPTION, JOptionPane.PLAIN_MESSAGE, null, choices, choices[0]);
+        if (choice == 0 || choice == 1) {
+            new Training(this, game.difficulty, choice == 1).setVisible(true);
+        } else if (choice == 2) {
+            if (original != null) {
+                JOptionPane.showMessageDialog(this, "请先返回原局再切换开局。");
+                return;
+            }
+            String moves = (String) JOptionPane.showInputDialog(this, "选择前三手，之后由你执白",
+                    "开局库", JOptionPane.PLAIN_MESSAGE, null, Training.OPENINGS, Training.OPENINGS[0]);
+            if (moves != null && confirmReplace()) replace(Training.setup(moves, game.difficulty));
+        }
+    }
+
     private void files(boolean save) {
         if (!save && original != null) return;
         replay.stop();
         refresh();
-        JFileChooser dialog = new JFileChooser();
-        dialog.setFileFilter(new FileNameExtensionFilter("五子棋棋谱 (*.gomoku)", "gomoku"));
-        if (save) dialog.setSelectedFile(new File(original == null ? "松间棋局.gomoku" : "松间试下.gomoku"));
-        int choice = save ? dialog.showSaveDialog(this) : dialog.showOpenDialog(this);
-        if (choice != JFileChooser.APPROVE_OPTION) return;
-        File file = dialog.getSelectedFile();
+        Library library = Library.documents();
         try {
             if (save) {
-                if (!file.getName().toLowerCase(Locale.ROOT).endsWith(".gomoku")) {
-                    file = new File(file.getPath() + ".gomoku");
-                }
-                if (file.exists() && JOptionPane.showConfirmDialog(this, "覆盖已有棋谱？",
-                        "保存棋谱", JOptionPane.YES_NO_OPTION) != JOptionPane.YES_OPTION) return;
-                GameRecord.save(game, file.toPath());
-            } else {
-                Game loaded = GameRecord.load(file.toPath());
+                Path file = library.save(game, original != null);
+                saveButton.setToolTipText(file.toString());
+                saveButton.setText("已保存 ✓");
+                saved.restart();
+                return;
+            }
+            java.util.List<Path> games = library.recent();
+            if (games.isEmpty()) {
+                JOptionPane.showMessageDialog(this, "暂无棋谱。点击「保存棋谱」即可收藏当前对局。");
+                return;
+            }
+            String[] names = games.stream().map(p -> p.getFileName().toString().replace(".gomoku", ""))
+                    .toArray(String[]::new);
+            JList<String> list = new JList<>(names);
+            list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+            list.setSelectedIndex(0);
+            list.setFixedCellHeight(44);
+            list.setVisibleRowCount(Math.min(7, games.size()));
+            list.setFont(font(16, false));
+            list.setSelectionBackground(JADE);
+            list.setSelectionForeground(CARD);
+            int answer = JOptionPane.showOptionDialog(this, new JScrollPane(list), "我的棋谱 · 最近保存优先",
+                    JOptionPane.DEFAULT_OPTION, JOptionPane.PLAIN_MESSAGE, null,
+                    new String[]{"载入对局", "取消"}, "载入对局");
+            if (answer == 0 && list.getSelectedIndex() >= 0) {
+                Game loaded = GameRecord.load(games.get(list.getSelectedIndex()));
                 if (confirmReplace()) replace(loaded);
             }
         } catch (IOException ex) {
@@ -399,6 +432,7 @@ public final class ChessBoard extends JPanel {
                 + "拖动进度条可回看棋局，点「最新」回到实战。保存包含完整棋谱。\n\n"
                 + "回放中按 H 分析当前一手，橙色「实」是原谱下一手，绿色「荐」是推荐。\n"
                 + "「从此试下」可走另一条路线，点「返回原局」丢弃试下并恢复原棋谱。\n\n"
+                + "保存后在「载入棋谱」中选择最近对局，文件保存在文档下的松间五子棋／棋谱。\n"
                 + "Ctrl+N 新局      Ctrl+Z 悔棋      H 提示\n"
                 + "Ctrl+S 保存      Ctrl+O 载入      左右键逐手回放      End 最新",
                 "玩法与快捷键", JOptionPane.PLAIN_MESSAGE);
@@ -424,7 +458,9 @@ public final class ChessBoard extends JPanel {
         @Override protected void paintComponent(Graphics g) {
             super.paintComponent(g);
             Graphics2D a = smooth(g);
-            int w = getWidth(), h = getHeight() - 2;
+            double scale = PlayArea.scale(getWidth(), (getHeight() - 2) * 3);
+            a.scale(scale, scale);
+            int w = (int) (getWidth() / scale), h = (int) ((getHeight() - 2) / scale);
             a.setColor(error == null ? INK : RED);
             a.setFont(font(error == null ? 21 : 15, true));
             a.drawString(message(), 19, (int) (h * .18));
@@ -441,14 +477,14 @@ public final class ChessBoard extends JPanel {
                 a.setColor(JADE);
                 if (hint != null) {
                     boolean same = hint.toString().equals(game.move(game.step()).toString());
-                    a.drawString((same ? "与推荐一致  " : "推荐  ") + hint, 166, y + 5);
+                    a.drawString((same ? "与推荐一致  " : "推荐  ") + hint, w / 2 + 8, y + 5);
                 } else {
                     a.setFont(font(13, false));
-                    a.drawString(worker == null ? "按 H 分析这一步" : "正在计算推荐点", 163, y + 5);
+                    a.drawString(worker == null ? "按 H 分析这一步" : "正在计算推荐点", w / 2 + 5, y + 5);
                 }
             } else {
                 for (int i = 0; i < 2; i++) {
-                    int x = 32 + i * 158;
+                    int x = i == 0 ? 32 : w - 126;
                     ChessmanEnum color = i == 0 ? game.human : game.human.next();
                     BoardView.stone(a, x, y, 12, color == BLACK_CHESS);
                     a.setFont(font(14, true));
@@ -479,7 +515,7 @@ public final class ChessBoard extends JPanel {
                     new String[]{stats.depth == 0 ? (stats.nodes == 0 ? "直判" : "战术") : stats.depth + " 层",
                             String.format(Locale.ROOT, "%,d", stats.nodes), stats.millis + " ms"};
             for (int i = 0; i < 3; i++) {
-                double x = 56 + i * 104;
+                double x = w * (i + .5) / 3;
                 a.setColor(INK);
                 a.setFont(font(16, true));
                 center(a, values[i], x, h * .78);

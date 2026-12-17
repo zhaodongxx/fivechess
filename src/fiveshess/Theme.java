@@ -85,7 +85,7 @@ final class Theme {
             boolean dark = style == Style.PRIMARY || active;
             int w = getWidth(), h = getHeight();
             if (style == Style.HEADER) {
-                a.setColor(new Color(255, 255, 255, hover ? 48 : 18));
+                a.setColor(new Color(255, 255, 255, hover ? 86 : 42));
             } else if (dark) {
                 a.setColor(hover ? INK : JADE);
             } else if (style == Style.PLAIN && !hover) {
@@ -111,7 +111,7 @@ final class Theme {
     /** 远山、落日与棋子印记都用矢量绘制。 */
     static final class Banner extends JPanel {
         Banner() {
-            super(new FlowLayout(FlowLayout.RIGHT, 8, 17));
+            super(new FlowLayout(FlowLayout.RIGHT, 10, 11));
             setPreferredSize(new Dimension(0, 68));
             setBorder(BorderFactory.createEmptyBorder(0, 0, 0, 16));
         }
@@ -121,7 +121,7 @@ final class Theme {
             int w = getWidth();
             a.setPaint(new GradientPaint(0, 0, INK, w, 0, new Color(0x255148)));
             a.fillRect(0, 0, w, 68);
-            int sun = w * 55 / 100;
+            int sun = Math.min(w * 55 / 100, w - 550);
             a.setColor(GOLD);
             a.fillOval(sun - 14, 14, 28, 28);
             Random r = new Random(85);
@@ -150,7 +150,7 @@ final class Theme {
             a.drawString("松间五子棋", 76, 42);
             a.setFont(font(13, false));
             a.setColor(new Color(0xD3E2D6));
-            a.drawString("自由规则   /   15 × 15", 213, 40);
+            if (w > 940) a.drawString("自由规则   /   15 × 15", 213, 40);
             a.dispose();
         }
     }

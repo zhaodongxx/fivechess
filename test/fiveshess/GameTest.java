@@ -12,6 +12,14 @@ import static fiveshess.ChessmanEnum.*;
 /** 棋局、棋谱及回放的边界条件。 */
 final class GameTest {
     static void run() throws IOException {
+        for (String opening : Training.OPENINGS) {
+            check(Training.setup(opening, Difficulty.NORMAL).humanTurn(), "play after opening");
+        }
+        for (int i = 0; i < Training.TASKS.length; i++) {
+            Game task = Training.setup(Training.TASKS[i], Difficulty.NORMAL);
+            Point solution = Point.parse(Training.EXAMPLES[i]);
+            check(task.legal(solution) && Training.solves(i, task, solution), "puzzle " + i);
+        }
         Game game = new Game(BLACK_CHESS, Difficulty.HARD);
         check(!game.play(new Point(-1, 3)), "outside");
         check(game.play(Point.parse("H8")), "first");
@@ -23,6 +31,18 @@ final class GameTest {
         }
         check(game.finished() && game.line() != null, "winning move");
         check(!game.play(Point.parse("E2")), "cannot play after win");
+        Path folder = Files.createTempDirectory("gomoku-library");
+        Library library = new Library(folder);
+        check(library.recent().isEmpty(), "empty library");
+        Path first = library.save(game, false);
+        Path second = library.save(game, false);
+        check(!first.equals(second) && library.recent().size() == 2, "preserve both saves");
+        Files.setLastModifiedTime(first, java.nio.file.attribute.FileTime.fromMillis(1000));
+        check(library.recent().get(0).equals(second), "newest first");
+        check(GameRecord.load(second).finished(), "restore from library");
+        Files.delete(first);
+        Files.delete(second);
+        Files.delete(folder);
         game.seek(3);
         check(!game.finished() && game.reviewing() && !game.canUndo(), "reviewing");
         check(!game.play(Point.parse("O15")), "history protected");
