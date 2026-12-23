@@ -93,10 +93,7 @@ public final class ChessBoard extends JPanel {
     }
 
     private Button header(String text, Runnable action) {
-        Button b = new Button(text, Style.HEADER, action);
-        b.setPreferredSize(new Dimension(text.length() == 2 ? 74 : 124, 46));
-        b.setFont(font(17, true));
-        return b;
+        return new Button(text, Style.HEADER, action);
     }
 
     private void bind(String key, Runnable action) {
@@ -126,7 +123,7 @@ public final class ChessBoard extends JPanel {
     }
 
     private JPanel controls() {
-        Card card = new Card(new GridLayout(5, 1, 0, 7));
+        Card card = new Card(new PlayArea.Rows(1, .62, 1, 1, 1.1));
         card.setBorder(BorderFactory.createEmptyBorder(12, 17, 16, 17));
         card.add(row(black, white));
         JPanel title = panel(new BorderLayout());
@@ -148,15 +145,12 @@ public final class ChessBoard extends JPanel {
     }
 
     private JPanel timeline() {
-        Card card = new Card(new GridLayout(3, 1, 0, 2));
+        Card card = new Card(new PlayArea.Rows(1, .65, 1.1));
         card.setBorder(BorderFactory.createEmptyBorder(8, 17, 13, 17));
         JPanel title = panel(new BorderLayout());
         title.add(label("棋局回放", 15, true, INK), BorderLayout.WEST);
-        trial.setPreferredSize(new Dimension(86, 26));
         trial.setToolTipText("回到之前的任意一步，从轮到的一方试下，原棋谱会保留");
-        JPanel options = panel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
-        options.add(trial);
-        title.add(options, BorderLayout.EAST);
+        title.add(trial, BorderLayout.EAST);
         progress.setHorizontalAlignment(SwingConstants.CENTER);
         title.add(progress, BorderLayout.CENTER);
         card.add(title);
@@ -529,6 +523,14 @@ public final class ChessBoard extends JPanel {
 
     private static final class TimelineUI extends javax.swing.plaf.basic.BasicSliderUI {
         TimelineUI(JSlider slider) { super(slider); }
+        @Override public void paint(Graphics g, JComponent c) {
+            calculateGeometry();
+            super.paint(g, c);
+        }
+        @Override protected Dimension getThumbSize() {
+            int d = Math.max(14, Math.min(32, slider.getWidth() / 21));
+            return new Dimension(d, d);
+        }
         @Override public void paintTrack(Graphics g) {
             Graphics2D a = smooth(g);
             int y = trackRect.y + trackRect.height / 2 - 2;
@@ -541,7 +543,7 @@ public final class ChessBoard extends JPanel {
         @Override public void paintThumb(Graphics g) {
             Graphics2D a = smooth(g);
             a.setColor(slider.isEnabled() ? JADE : MUTED);
-            a.fillOval(thumbRect.x + thumbRect.width / 2 - 6, thumbRect.y + thumbRect.height / 2 - 6, 12, 12);
+            a.fillOval(thumbRect.x, thumbRect.y, thumbRect.width, thumbRect.height);
             a.dispose();
         }
     }

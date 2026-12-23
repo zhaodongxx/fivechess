@@ -69,7 +69,21 @@ final class Training extends JDialog {
         bar.setBackground(CARD);
         bar.setBorder(BorderFactory.createEmptyBorder(12, 16, 12, 16));
         bar.add(status, BorderLayout.CENTER);
-        action.setPreferredSize(new Dimension(104, 42));
+        // 训练窗口独立缩放，切换“暂停 / 继续 / 下一题”时保持宽度稳定。
+        getContentPane().addComponentListener(new ComponentAdapter() {
+            @Override public void componentResized(ComponentEvent event) {
+                Container content = getContentPane();
+                double ratio = Math.max(1, Math.min(2.5,
+                        Math.min(content.getWidth() / 820.0, content.getHeight() / 780.0)));
+                int pad = (int) Math.round(12 * ratio);
+                bar.setBorder(BorderFactory.createEmptyBorder(pad, pad, pad, pad));
+                status.setFont(Theme.font((int) Math.round(17 * ratio), true));
+                action.setFont(Theme.font((int) Math.round(16 * ratio), true));
+                int width = action.getFontMetrics(action.getFont()).stringWidth("下一题") + 5 * pad;
+                action.setPreferredSize(new Dimension(width, (int) Math.round(44 * ratio)));
+                bar.revalidate();
+            }
+        });
         bar.add(action, BorderLayout.EAST);
         add(bar, BorderLayout.NORTH);
         add(board, BorderLayout.CENTER);

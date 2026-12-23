@@ -16,6 +16,7 @@ final class InterfaceTest {
     static void run() throws Exception {
         SwingUtilities.invokeAndWait(() -> {
             view = new ChessBoard();
+            checkResizing();
             view.setSize(848, 610);
             layout(view);
             board = find(view, BoardView.class, null);
@@ -92,6 +93,36 @@ final class InterfaceTest {
             if (done[0]) return;
         }
         throw new AssertionError("opening timeout");
+    }
+
+    private static void checkResizing() {
+        JButton save = find(view, JButton.class, "保存棋谱");
+        int compact = 0;
+        for (int[] size : new int[][] {{832, 610}, {1366, 720}, {1920, 1040},
+                {2560, 1390}, {3440, 900}, {3840, 2060}, {900, 1150}, {832, 610}}) {
+            view.setSize(size[0], size[1]);
+            layout(view);
+            checkButtons(view);
+            if (compact == 0) compact = save.getWidth();
+            if (size[0] >= 1920) check(save.getWidth() > compact, "header grows");
+            if (size[0] == 832) check(save.getWidth() == compact, "no cumulative scaling");
+        }
+    }
+
+    private static void checkButtons(Container parent) {
+        for (Component c : parent.getComponents()) {
+            if (c instanceof Theme.Button) {
+                JButton b = (JButton) c;
+                FontMetrics fm = b.getFontMetrics(b.getFont());
+                String name = b.getText();
+                check(b.getWidth() >= fm.stringWidth(name) + 8, "text width " + name);
+                check(b.getHeight() >= fm.getHeight() + 2, "text height " + name);
+                check(new Rectangle(parent.getSize()).contains(b.getBounds()), "clipping " + name);
+                for (Component sibling : parent.getComponents()) {
+                    if (sibling != b) check(!sibling.getBounds().intersects(b.getBounds()), "overlap " + name);
+                }
+            } else if (c instanceof Container) checkButtons((Container) c);
+        }
     }
 
     private static void click(String name) {

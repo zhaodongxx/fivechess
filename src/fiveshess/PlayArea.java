@@ -23,11 +23,12 @@ final class PlayArea extends JPanel {
         int height = getHeight() - 2 * margin;
         int right = Math.max(320, Math.min(available / 3, height * 2 / 3));
         int size = Math.min(height, available - right);
+        int panelHeight = Math.min(height, Math.max(size, Math.min(680, size + 90)));
         int left = (getWidth() - size - margin - right) / 2;
         int top = (getHeight() - size) / 2;
         board.setBounds(left, top, size, size);
-        sidebar.setBounds(left + size + margin, top, right, size);
-        int next = (int) Math.round(100 * scale(right, size));
+        sidebar.setBounds(left + size + margin, (getHeight() - panelHeight) / 2, right, panelHeight);
+        int next = (int) Math.round(100 * scale(right, panelHeight));
         if (next != percent) {
             percent = next;
             resizeControls(sidebar, next / 100f);
@@ -35,12 +36,12 @@ final class PlayArea extends JPanel {
     }
 
     static double scale(int width, int height) {
-        return Math.max(1, Math.min(2.4, Math.min(width / 330.0, height / 640.0)));
+        return Math.max(1, Math.min(2.4, Math.min(width / 315.0, height / 553.0)));
     }
 
     private void resizeControls(Container parent, float ratio) {
         if (parent instanceof Theme.Card) {
-            int pad = Math.round(16 * ratio);
+            int pad = Math.round(14 * ratio);
             ((Theme.Card) parent).setBorder(BorderFactory.createEmptyBorder(pad / 2, pad, pad, pad));
         }
         if (parent.getLayout() instanceof GridLayout) {
@@ -57,11 +58,38 @@ final class PlayArea extends JPanel {
                     control.putClientProperty("baseFont", base);
                 }
                 control.setFont(base.deriveFont(base.getSize2D() * ratio));
-                if (control instanceof Theme.Button && control.isPreferredSizeSet()) {
-                    control.setPreferredSize(new Dimension(Math.round(86 * ratio), Math.round(25 * ratio)));
+                if (control instanceof Theme.Button && parent.getLayout() instanceof BorderLayout) {
+                    int text = control.getFontMetrics(control.getFont()).stringWidth("从此试下");
+                    control.setPreferredSize(new Dimension(text + Math.round(28 * ratio), 0));
                 }
             } else if (item instanceof JPanel) {
                 resizeControls((JPanel) item, ratio);
+            }
+        }
+    }
+
+    /** 按行分配高度，标题、滑块与操作按钮各有不同权重。 */
+    static final class Rows extends GridLayout {
+        private final double[] weights;
+
+        Rows(double... weights) {
+            super(weights.length, 1);
+            this.weights = weights;
+        }
+
+        @Override public void layoutContainer(Container parent) {
+            Insets in = parent.getInsets();
+            int width = parent.getWidth() - in.left - in.right;
+            int available = parent.getHeight() - in.top - in.bottom - (weights.length - 1) * getVgap();
+            double total = 0;
+            for (double weight : weights) total += weight;
+            int y = in.top;
+            for (int i = 0; i < weights.length; i++) {
+                int h = (int) Math.round(available * weights[i] / total);
+                parent.getComponent(i).setBounds(in.left, y, width, h);
+                y += h + getVgap();
+                available -= h;
+                total -= weights[i];
             }
         }
     }

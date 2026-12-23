@@ -85,7 +85,7 @@ final class Theme {
             boolean dark = style == Style.PRIMARY || active;
             int w = getWidth(), h = getHeight();
             if (style == Style.HEADER) {
-                a.setColor(new Color(255, 255, 255, hover ? 86 : 42));
+                a.setColor(hover ? new Color(0x407966) : new Color(0x315D52));
             } else if (dark) {
                 a.setColor(hover ? INK : JADE);
             } else if (style == Style.PLAIN && !hover) {
@@ -94,14 +94,19 @@ final class Theme {
                 a.setColor(hover ? new Color(0xD7E8DD) : new Color(0xF0F3ED));
             }
             if (isEnabled() && getModel().isPressed()) a.setColor(MUTED);
-            a.fillRoundRect(0, 0, w, h, 14, 14);
+            int arc = Math.max(12, h / 3);
+            a.fillRoundRect(0, 0, w, h, arc, arc);
+            if (style == Style.HEADER) {
+                a.setColor(new Color(255, 255, 255, 78));
+                a.drawRoundRect(1, 1, w - 2, h - 2, arc, arc);
+            }
             if (hasFocus()) {
                 a.setColor(GOLD);
                 a.setStroke(new BasicStroke(2));
-                a.drawRoundRect(1, 1, w - 2, h - 2, 12, 12);
+                a.drawRoundRect(1, 1, w - 2, h - 2, arc, arc);
             }
             a.setFont(getFont());
-            a.setColor(!isEnabled() ? new Color(0xA5B2A9) :
+            a.setColor(!isEnabled() ? (dark || style == Style.HEADER ? new Color(0xB7CFC4) : new Color(0x83948A)) :
                     dark || style == Style.HEADER ? CARD : INK);
             center(a, getText(), w / 2.0, h / 2.0 - 1);
             a.dispose();
@@ -110,18 +115,42 @@ final class Theme {
 
     /** 远山、落日与棋子印记都用矢量绘制。 */
     static final class Banner extends JPanel {
-        Banner() {
-            super(new FlowLayout(FlowLayout.RIGHT, 10, 11));
-            setPreferredSize(new Dimension(0, 68));
-            setBorder(BorderFactory.createEmptyBorder(0, 0, 0, 16));
+        Banner() { super(null); }
+
+        // 同时考虑宽和高，避免超宽但很矮的窗口被标题栏挤占。
+        @Override public Dimension getPreferredSize() {
+            Container parent = getParent();
+            if (parent == null) return new Dimension(0, 68);
+            double scale = Math.min(parent.getWidth() / 1170.0, parent.getHeight() / 760.0);
+            return new Dimension(0, (int) Math.round(68 * Math.max(1, Math.min(2.5, scale))));
+        }
+
+        @Override public void doLayout() {
+            double ratio = getHeight() / 68.0;
+            int gap = (int) Math.round(10 * ratio);
+            int x = getWidth() - 2 * gap;
+            Font face = font((int) Math.round(17 * ratio), true);
+            FontMetrics metrics = getFontMetrics(face);
+            // 用较长的状态文案预留空间，保存后不引起其他按钮跳动。
+            for (int i = getComponentCount() - 1; i >= 0; i--) {
+                Button b = (Button) getComponent(i);
+                b.setFont(face);
+                String text = b.getText().length() > 2 ? "保存棋谱" : b.getText();
+                int width = metrics.stringWidth(text) + (int) Math.round(48 * ratio);
+                x -= width;
+                b.setBounds(x, gap, width, getHeight() - gap * 2);
+                x -= gap;
+            }
         }
 
         @Override protected void paintComponent(Graphics g) {
             Graphics2D a = smooth(g);
-            int w = getWidth();
+            double ratio = getHeight() / 68.0;
+            a.scale(ratio, ratio);
+            int w = (int) Math.ceil(getWidth() / ratio);
             a.setPaint(new GradientPaint(0, 0, INK, w, 0, new Color(0x255148)));
             a.fillRect(0, 0, w, 68);
-            int sun = Math.min(w * 55 / 100, w - 550);
+            int sun = Math.min(w * 55 / 100, w - 525);
             a.setColor(GOLD);
             a.fillOval(sun - 14, 14, 28, 28);
             Random r = new Random(85);
